@@ -35,7 +35,7 @@ dependencies = [
 lint = [
   "prek==0.5.11",
   "pydocstyle==6.3.0",
-  "ruff==0.17.5",
+  "ruff==0.17.6",
   "types-requests",
   "ty==0.0.111",
 ]
@@ -44,7 +44,7 @@ dev = [
   "pytest-cov==7.1.0",
   "pytest==9.2.0",
   "requests",
-  "tox==4.67.15",
+  "tox==4.67.16",
   "tox-gh-actions",
 ]
 
