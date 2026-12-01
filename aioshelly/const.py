@@ -167,6 +167,7 @@ MODEL_EM_63_G4 = "S4EM-001CXCEU63"
 MODEL_FLOOD_G4 = "S4SN-0071A"
 MODEL_FLOOD_S_G4 = "S4SN-0071Z"
 MODEL_I4_G4 = "S4SN-0A24X"
+MODEL_IR_CONTROLLER_G4 = "S4CC-0D1XX1WW1"
 MODEL_PLUG_US_G4 = "S4PL-00116US"
 MODEL_POWER_STRIP_4_G4 = "S4PL-00416EU"
 MODEL_POWER_STRIP_4_G4_V2 = "S4PL-10416EU"
@@ -209,6 +210,9 @@ GEN4_MIN_FIRMWARE_DATE = 20240902
 
 # `arm` and `privacy` in status
 GEN3_CAMERA_MIN_FIRMWARE_DATE = 20260817
+
+# Firmware supporting ircode.uid
+GEN4_IR_CONTROLLER_MIN_FIRMWARE_DATE = 20261127
 
 # Fallback for unknown devices
 MIN_FIRMWARE_DATES = {
@@ -1441,6 +1445,14 @@ DEVICES = {
         gen=GEN4,
         supported=True,
         model_id=0x1821,
+    ),
+    MODEL_IR_CONTROLLER_G4: ShellyDevice(
+        model=MODEL_IR_CONTROLLER_G4,
+        name="Shelly IR Controller Gen4",
+        min_fw_date=GEN4_IR_CONTROLLER_MIN_FIRMWARE_DATE,
+        gen=GEN4,
+        supported=True,
+        model_id=0x6002,
     ),
 }
 
