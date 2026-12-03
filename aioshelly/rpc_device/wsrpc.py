@@ -258,8 +258,9 @@ class WsRPC(WsBase):
         self._client: ClientWebSocketResponse[Literal[False]] | None = None
         self._calls: dict[int, RPCCall] = {}
         # Calls the caller gave up on (timeout/cancel), kept to identify
-        # late responses: call_id -> (method, created_at)
-        self._abandoned_calls: dict[int, tuple[str, float]] = {}
+        # late responses: call_id -> (method, created_at, timeout or None
+        # if cancelled)
+        self._abandoned_calls: dict[int, tuple[str, float, float | None]] = {}
         self._call_id = 0
         self._session = SessionData(f"aios-{id(self)}", None, None)
         self._auth_lock = asyncio.Lock()
@@ -270,23 +271,31 @@ class WsRPC(WsBase):
         self._call_id += 1
         return self._call_id
 
-    def _abandon_calls(self, calls: Iterable[RPCCall]) -> None:
+    def _abandon_calls(
+        self, calls: Iterable[RPCCall], timed_out_after: float | None = None
+    ) -> None:
         """Drop calls whose futures will not be awaited anymore."""
         for call in calls:
             if self._calls.pop(call.call_id, None) is not None:
                 # Still pending, a response may arrive later
-                self._remember_abandoned_call(call)
+                self._remember_abandoned_call(call, timed_out_after)
             if not call.resolve.done():
                 call.resolve.cancel()
             elif not call.resolve.cancelled():
                 # Mark as retrieved to avoid "Future exception was never retrieved"
                 call.resolve.exception()
 
-    def _remember_abandoned_call(self, call: RPCCall) -> None:
+    def _remember_abandoned_call(
+        self, call: RPCCall, timed_out_after: float | None
+    ) -> None:
         """Remember an abandoned call to identify a late response."""
         if len(self._abandoned_calls) >= MAX_ABANDONED_CALLS:
             del self._abandoned_calls[next(iter(self._abandoned_calls))]
-        self._abandoned_calls[call.call_id] = (call.method, call.created_at)
+        self._abandoned_calls[call.call_id] = (
+            call.method,
+            call.created_at,
+            timed_out_after,
+        )
 
     async def connect(self, aiohttp_session: ClientSession) -> None:
         """Connect to device."""
@@ -396,16 +405,30 @@ class WsRPC(WsBase):
             # looks like a response
             if (call := self._calls.pop(frame_id, None)) is None:
                 if abandoned := self._abandoned_calls.pop(frame_id, None):
-                    abandoned_method, created_at = abandoned
+                    abandoned_method, created_at, timed_out_after = abandoned
+                    if timed_out_after is None:
+                        # Callers cancelling a call is normal (e.g. an HA
+                        # automation restarting), the device still executed it
+                        _LOGGER.debug(
+                            "Late response from (%s:%s) for %s (id %s) received "
+                            "%.2fs after sending, the call was cancelled by "
+                            "the caller",
+                            self._ip_address,
+                            self._port,
+                            abandoned_method,
+                            frame_id,
+                            time.monotonic() - created_at,
+                        )
+                        return
                     _LOGGER.warning(
                         "Late response from (%s:%s) for %s (id %s) received "
-                        "%.2fs after sending, the call already timed out "
-                        "or was cancelled",
+                        "%.2fs after sending, the call timed out after %.2fs",
                         self._ip_address,
                         self._port,
                         abandoned_method,
                         frame_id,
                         time.monotonic() - created_at,
+                        timed_out_after,
                     )
                     return
                 _LOGGER.warning(
@@ -540,6 +563,7 @@ class WsRPC(WsBase):
             self._loop.create_future(),
         )
         self._calls[call_id] = call
+        timed_out_after: float | None = None
         try:
             async with asyncio.timeout(timeout):
                 await self._send_json(call.build_request_frame())
@@ -590,9 +614,10 @@ class WsRPC(WsBase):
                     )
                 call.result = response["result"]
         except TimeoutError as exc:
+            timed_out_after = timeout
             raise DeviceConnectionTimeoutError(call) from exc
         finally:
-            self._abandon_calls((call,))
+            self._abandon_calls((call,), timed_out_after)
 
         if _LOGGER.isEnabledFor(logging.DEBUG):
             _LOGGER.debug(
@@ -678,6 +703,7 @@ class WsRPC(WsBase):
         sent_calls: list[RPCCall] = []
         loop = self._loop
         future: asyncio.Future[dict[str, Any]]
+        timed_out_after: float | None = None
 
         try:
             async with asyncio.timeout(timeout):
@@ -700,9 +726,10 @@ class WsRPC(WsBase):
                     else:
                         call.result = response["result"]
         except TimeoutError as exc:
+            timed_out_after = timeout
             raise DeviceConnectionTimeoutError(sent_calls) from exc
         finally:
-            self._abandon_calls(sent_calls)
+            self._abandon_calls(sent_calls, timed_out_after)
 
         if _LOGGER.isEnabledFor(logging.DEBUG):
             for call in sent_calls:
