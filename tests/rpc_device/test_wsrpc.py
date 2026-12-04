@@ -872,35 +872,100 @@ async def test_handle_frame_unknown_response_id_logs_warning(
     assert "shellyplus2pm-aabbccddeeff" not in caplog.text
 
 
+LATE_RESPONSE_PATHS = pytest.mark.parametrize(
+    ("auth_data", "multi"),
+    [
+        pytest.param(None, False, id="call_without_auth"),
+        pytest.param(AUTH_DATA, False, id="call_with_auth"),
+        pytest.param(None, True, id="calls_without_auth"),
+        pytest.param(AUTH_DATA, True, id="calls_with_auth"),
+    ],
+)
+
+
+async def _rpc(ws_rpc: WsRPCMocker, multi: bool, timeout: float = 10) -> None:
+    """Make a single call or multiple calls."""
+    if multi:
+        await ws_rpc.calls(
+            [("Switch.Set", {"id": 0, "on": True}), ("Switch.GetStatus", {"id": 0})],
+            timeout,
+        )
+    else:
+        await ws_rpc.call("Switch.Set", {"id": 0, "on": True}, timeout)
+
+
+def _send_late_response(ws_rpc: WsRPCMocker) -> int:
+    """Send a response for the first abandoned call and return its id."""
+    call_id = next(iter(ws_rpc._abandoned_calls))
+    ws_rpc.handle_frame(
+        RPCSource.CLIENT,
+        {"id": call_id, "src": "shellyplus2pm-aabbccddeeff", "result": None},
+    )
+    assert call_id not in ws_rpc._abandoned_calls
+    return call_id
+
+
 @pytest.mark.asyncio
-async def test_handle_frame_late_response_after_timeout_logs_method(
-    ws_rpc: WsRPCMocker, caplog: pytest.LogCaptureFixture
+@LATE_RESPONSE_PATHS
+async def test_late_response_after_timeout_logs_warning(
+    ws_rpc: WsRPCMocker,
+    caplog: pytest.LogCaptureFixture,
+    auth_data: AuthData | None,
+    multi: bool,
 ) -> None:
-    """Test a response arriving after the call timed out is logged as late."""
+    """Test a response arriving after the call timed out is logged as a warning."""
+    ws_rpc._session.auth_data = auth_data
     with (
         patch.object(ws_rpc, "_send_next_response", new=AsyncMock(return_value=None)),
-        pytest.raises(DeviceConnectionTimeoutError) as exc_info,
+        pytest.raises(DeviceConnectionTimeoutError),
     ):
-        await ws_rpc.calls([("Cover.Close", {"id": 0})], timeout=0.01)
+        await _rpc(ws_rpc, multi, timeout=0.01)
 
-    call_id = exc_info.value.args[0][0].call_id
     assert ws_rpc._calls == {}
-    assert call_id in ws_rpc._abandoned_calls
 
-    with caplog.at_level(logging.WARNING, logger=LOGGER_NAME):
-        ws_rpc.handle_frame(
-            RPCSource.CLIENT,
-            {"id": call_id, "src": "shellyplus2pm-aabbccddeeff", "result": None},
-        )
+    with caplog.at_level(logging.DEBUG, logger=LOGGER_NAME):
+        call_id = _send_late_response(ws_rpc)
 
+    assert [r.levelno for r in caplog.records] == [logging.WARNING]
     assert (
-        f"Late response from (127.0.0.1:80) for Cover.Close (id {call_id}) received"
+        f"Late response from (127.0.0.1:80) for Switch.Set (id {call_id}) received"
         in caplog.text
     )
-    assert "or was cancelled" in caplog.text
+    assert "after sending, the call timed out after 0.01s" in caplog.text
     assert "shellyplus2pm-aabbccddeeff" not in caplog.text
     assert "unknown request id" not in caplog.text
-    assert call_id not in ws_rpc._abandoned_calls
+
+
+@pytest.mark.asyncio
+@LATE_RESPONSE_PATHS
+async def test_late_response_after_cancel_logs_debug(
+    ws_rpc: WsRPCMocker,
+    caplog: pytest.LogCaptureFixture,
+    auth_data: AuthData | None,
+    multi: bool,
+) -> None:
+    """Test a response arriving after the caller cancelled is logged at debug."""
+    ws_rpc._session.auth_data = auth_data
+    send_next_response, pending = _mock_send_until_pending(ws_rpc, 1)
+    with patch.object(ws_rpc, "_send_next_response", new=send_next_response):
+        task = asyncio.create_task(_rpc(ws_rpc, multi))
+        await pending.wait()
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+
+    assert ws_rpc._calls == {}
+
+    with caplog.at_level(logging.DEBUG, logger=LOGGER_NAME):
+        call_id = _send_late_response(ws_rpc)
+
+    assert [r.levelno for r in caplog.records] == [logging.DEBUG]
+    assert (
+        f"Late response from (127.0.0.1:80) for Switch.Set (id {call_id}) received"
+        in caplog.text
+    )
+    assert "after sending, the call was cancelled by the caller" in caplog.text
+    assert "unknown request id" not in caplog.text
 
 
 @pytest.mark.asyncio
