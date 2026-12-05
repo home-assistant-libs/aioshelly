@@ -6,7 +6,7 @@ from typing import Any
 from unittest.mock import AsyncMock, MagicMock, Mock, patch
 
 import pytest
-from aiohttp import ClientError, ClientResponseError
+from aiohttp import ClientError, ClientPayloadError, ClientResponseError
 from aiohttp.client import ClientSession
 from bleak.backends.device import BLEDevice
 
@@ -622,6 +622,62 @@ async def test_http_request_retry_failure(
     with pytest.raises(expected):
         await device.http_request("get", "status")
 
+    assert device.aiohttp_session.request.await_count == 2
+
+
+@pytest.mark.parametrize(
+    ("side_effect", "expected"),
+    [
+        (TimeoutError, DeviceConnectionTimeoutError),
+        (
+            ClientPayloadError("Response payload is not completed"),
+            DeviceConnectionError,
+        ),
+    ],
+)
+@pytest.mark.asyncio
+async def test_http_request_body_error_retry_success(
+    side_effect: Exception, expected: type[Exception]
+) -> None:
+    """Test HTTP request is retried once when reading the response body fails."""
+    device = _create_device()
+    device._shelly = SHELLY_INFO
+    bad_resp = Mock()
+    bad_resp.json = AsyncMock(side_effect=side_effect)
+    good_resp = Mock()
+    good_resp.json = AsyncMock(return_value=STATUS)
+    device.aiohttp_session.request = AsyncMock(side_effect=[bad_resp, good_resp])
+
+    assert await device.http_request("get", "status") == STATUS
+    assert isinstance(device.last_error, expected)
+    assert device.aiohttp_session.request.await_count == 2
+
+
+@pytest.mark.parametrize(
+    ("side_effect", "expected"),
+    [
+        (TimeoutError, DeviceConnectionTimeoutError),
+        (
+            ClientPayloadError("Response payload is not completed"),
+            DeviceConnectionError,
+        ),
+    ],
+)
+@pytest.mark.asyncio
+async def test_http_request_body_error_retry_failure(
+    side_effect: Exception, expected: type[Exception]
+) -> None:
+    """Test HTTP request raises if reading the response body fails twice."""
+    device = _create_device()
+    device._shelly = SHELLY_INFO
+    resp = Mock()
+    resp.json = AsyncMock(side_effect=side_effect)
+    device.aiohttp_session.request = AsyncMock(return_value=resp)
+
+    with pytest.raises(expected):
+        await device.http_request("get", "status")
+
+    assert isinstance(device.last_error, expected)
     assert device.aiohttp_session.request.await_count == 2
 
 
