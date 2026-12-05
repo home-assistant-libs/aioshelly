@@ -82,8 +82,10 @@ def _receive_json_or_raise(msg: WSMessage | WSMessageTextBytes) -> dict[str, Any
     if msg.type in (WSMsgType.CLOSE, WSMsgType.CLOSED, WSMsgType.CLOSING):
         raise ConnectionClosed("Connection was closed.")
 
+    # aiohttp reports a failed transport as an ERROR message, e.g. when a battery
+    # device drops the connection to go to sleep
     if msg.type is WSMsgType.ERROR:
-        raise InvalidMessage("Received message error")
+        raise ConnectionClosed(f"Connection error: {msg.data!r}")
 
     raise InvalidMessage(f"Received non-Text message: {msg.type}")
 
