@@ -168,6 +168,11 @@ MODEL_FLOOD_G4 = "S4SN-0071A"
 MODEL_FLOOD_S_G4 = "S4SN-0071Z"
 MODEL_I4_G4 = "S4SN-0A24X"
 MODEL_IR_CONTROLLER_G4 = "S4CC-0D1XX1WW1"
+MODEL_NOLU_FLOOR_G4 = "S4NL-0A12EUF"
+MODEL_NOLU_HEXO_G4 = "S4NL-0A11EUH"
+MODEL_NOLU_MOSAIC_G4 = "S4NL-0A11EUM"
+MODEL_NOLU_TRIGON_G4 = "S4NL-0A11EUT"
+MODEL_NOLU_BARS_G4 = "S4NL-0A11EUB"
 MODEL_PLUG_US_G4 = "S4PL-00116US"
 MODEL_POWER_STRIP_4_G4 = "S4PL-00416EU"
 MODEL_POWER_STRIP_4_G4_V2 = "S4PL-10416EU"
@@ -1405,6 +1410,46 @@ DEVICES = {
         gen=GEN4,
         supported=True,
         model_id=0x1826,
+    ),
+    MODEL_NOLU_BARS_G4: ShellyDevice(
+        model=MODEL_NOLU_BARS_G4,
+        name="Shelly Nolu Bars Gen4",
+        min_fw_date=GEN4_MIN_FIRMWARE_DATE,
+        gen=GEN4,
+        supported=True,
+        model_id=0x4100,
+    ),
+    MODEL_NOLU_FLOOR_G4: ShellyDevice(
+        model=MODEL_NOLU_FLOOR_G4,
+        name="Shelly Nolu Floor Gen4",
+        min_fw_date=GEN4_MIN_FIRMWARE_DATE,
+        gen=GEN4,
+        supported=True,
+        model_id=0x4104,
+    ),
+    MODEL_NOLU_HEXO_G4: ShellyDevice(
+        model=MODEL_NOLU_HEXO_G4,
+        name="Shelly Nolu Hexo Gen4",
+        min_fw_date=GEN4_MIN_FIRMWARE_DATE,
+        gen=GEN4,
+        supported=True,
+        model_id=0x4103,
+    ),
+    MODEL_NOLU_MOSAIC_G4: ShellyDevice(
+        model=MODEL_NOLU_MOSAIC_G4,
+        name="Shelly Nolu Mosaic Gen4",
+        min_fw_date=GEN4_MIN_FIRMWARE_DATE,
+        gen=GEN4,
+        supported=True,
+        model_id=0x4102,
+    ),
+    MODEL_NOLU_TRIGON_G4: ShellyDevice(
+        model=MODEL_NOLU_TRIGON_G4,
+        name="Shelly Nolu Trigon Gen4",
+        min_fw_date=GEN4_MIN_FIRMWARE_DATE,
+        gen=GEN4,
+        supported=True,
+        model_id=0x4101,
     ),
     MODEL_PLUG_US_G4: ShellyDevice(
         model=MODEL_PLUG_US_G4,
