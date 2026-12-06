@@ -103,11 +103,14 @@ def test_receive_json_or_raise_close_types_raise_connection_closed(
         _receive_json_or_raise(msg)
 
 
-def test_receive_json_or_raise_error_type_raises_invalid_message() -> None:
-    """Test error message type raises InvalidMessage."""
-    msg = WSMessage(WSMsgType.ERROR, None, None)
+def test_receive_json_or_raise_error_type_raises_connection_closed() -> None:
+    """Test error message type raises ConnectionClosed with the underlying error."""
+    msg = WSMessage(WSMsgType.ERROR, ConnectionResetError("reset by peer"), None)
 
-    with pytest.raises(InvalidMessage, match="Received message error"):
+    with pytest.raises(
+        ConnectionClosed,
+        match=r"Connection error: ConnectionResetError\('reset by peer'\)",
+    ):
         _receive_json_or_raise(msg)
 
 
@@ -1101,6 +1104,34 @@ async def test_rx_msgs_closed_fails_only_pending_calls(
 
 
 @pytest.mark.asyncio
+async def test_rx_msgs_error_message_disconnects_without_error_log(
+    ws_rpc: WsRPCMocker,
+    rpc_websocket_responses: ResponseMocker,
+    notify_history: NotifyHistory,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Test an ERROR message is handled as a closed connection, logged at debug."""
+    loop = asyncio.get_running_loop()
+    session = SessionData("aios-1", None, None)
+    pending = RPCCall(1, "Shelly.GetConfig", None, session, loop.create_future())
+    ws_rpc._calls = {pending.call_id: pending}
+
+    with caplog.at_level(logging.DEBUG, logger=LOGGER_NAME):
+        await rpc_websocket_responses.mock_ws_message(
+            WSMessage(WSMsgType.ERROR, ConnectionResetError("reset by peer"), None)
+        )
+        await ws_rpc._rx_task
+
+    assert not [r for r in caplog.records if r.levelno >= logging.WARNING]
+    assert "Connection issue with device 127.0.0.1:80" in caplog.text
+    assert notify_history.history[-1] == (RPCSource.CLIENT, NOTIFY_WS_CLOSED, None)
+    assert not ws_rpc.connected
+    assert ws_rpc._calls == {}
+    with pytest.raises(DeviceConnectionError):
+        pending.resolve.result()
+
+
+@pytest.mark.asyncio
 async def test_call_returns_single_result(ws_rpc: WsRPCMocker) -> None:
     """Test call() returns the result of a single RPC call."""
     ws_rpc.next_id_mock = ws_rpc._call_id
@@ -1304,9 +1335,18 @@ async def test_ws_server_websocket_handler_dispatches_frames(
     assert "Websocket server connection from 127.0.0.1 closed" in caplog.text
 
 
+@pytest.mark.parametrize(
+    "msg",
+    [
+        WSMessage(WSMsgType.CLOSE, None, None),
+        WSMessage(WSMsgType.ERROR, ConnectionResetError("reset by peer"), None),
+    ],
+)
 @pytest.mark.asyncio
-async def test_ws_server_websocket_handler_closes_on_close_frame() -> None:
-    """Test a close frame surfaced by the websocket response closes it."""
+async def test_ws_server_websocket_handler_closes_on_close_frame(
+    msg: WSMessage,
+) -> None:
+    """Test a close or error frame surfaced by the websocket response closes it."""
     ws_server = WsServer()
     request = MagicMock(remote="127.0.0.1")
 
@@ -1314,7 +1354,7 @@ async def test_ws_server_websocket_handler_closes_on_close_frame() -> None:
         ws_res = ws_res_cls.return_value
         ws_res.prepare = AsyncMock()
         ws_res.close = AsyncMock()
-        ws_res.__aiter__.return_value = [WSMessage(WSMsgType.CLOSE, None, None)]
+        ws_res.__aiter__.return_value = [msg]
 
         result = await ws_server.websocket_handler(request)
 
