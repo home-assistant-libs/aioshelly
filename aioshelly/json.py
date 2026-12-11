@@ -2,10 +2,10 @@
 
 from typing import Any
 
-import orjson
+import meteorjson
 
-JSONDecodeError = orjson.JSONDecodeError
-json_loads = orjson.loads
+JSONDecodeError = meteorjson.JSONDecodeError
+json_loads = meteorjson.loads
 
 
 def json_encoder_default(obj: Any) -> Any:
@@ -17,17 +17,17 @@ def json_encoder_default(obj: Any) -> Any:
 
 def json_dumps(data: Any) -> str:
     """Dump json string."""
-    return orjson.dumps(
+    return meteorjson.dumps(
         data,
-        option=orjson.OPT_NON_STR_KEYS,
+        option=meteorjson.OPT_NON_STR_KEYS,
         default=json_encoder_default,
     ).decode("utf-8")
 
 
 def json_bytes(data: Any) -> bytes:
     """Dump json bytes."""
-    return orjson.dumps(
+    return meteorjson.dumps(
         data,
-        option=orjson.OPT_NON_STR_KEYS,
+        option=meteorjson.OPT_NON_STR_KEYS,
         default=json_encoder_default,
     )

@@ -68,7 +68,7 @@ aioshelly/
   const.py         MODEL_* ids, DEVICES registry (ShellyDevice: name, gen, min_fw_date,
                    supported, BLE model_id), timeouts, GEN constants
   exceptions.py    ShellyError hierarchy (see below)
-  json.py          orjson wrappers (json_loads / json_dumps / json_bytes); always use these
+  json.py          meteorjson wrappers (json_loads / json_dumps / json_bytes); always use these
   block_device/    Gen1: HTTP REST + CoAP (CoIoT) push
   rpc_device/      Gen2/3/4: JSON-RPC over WebSocket or BLE
   ble/             Gen2+ as Bluetooth proxy, BLE advertisement parsing, WiFi provisioning
