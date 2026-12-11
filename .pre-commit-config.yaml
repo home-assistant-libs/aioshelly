@@ -52,6 +52,6 @@ repos:
       - id: prettier
         stages: [manual]
   - repo: https://github.com/astral-sh/ty-pre-commit
-    rev: v1.0.0
+    rev: v1.3.0
     hooks:
       - id: ty
