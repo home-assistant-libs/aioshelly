@@ -912,6 +912,7 @@ async def test_component_setconfig(
     [
         ("switch:1", "Switch.GetConfig", {"id": 1}),
         ("cover:0", "Cover.GetConfig", {"id": 0}),
+        ("plugpm_ui", "PLUGPM_UI.GetConfig", None),
         ("plugs_ui", "PLUGS_UI.GetConfig", None),
         ("powerstrip_ui", "POWERSTRIP_UI.GetConfig", None),
     ],

@@ -87,6 +87,7 @@ SCRIPT_SUPPORT_METHODS = {
 # (for example "switch" -> "Switch"). Namespaces with internal capitals
 # (for example "EM1Data") must be added here as well.
 RPC_CONFIG_NAMESPACE_OVERRIDES = {
+    "plugpm_ui": "PLUGPM_UI",
     "plugs_ui": "PLUGS_UI",
     "powerstrip_ui": "POWERSTRIP_UI",
 }
