@@ -739,12 +739,13 @@ UI_CONFIG = {
     [
         ("plugs_ui_getconfig", "PLUGS_UI.GetConfig"),
         ("powerstrip_ui_getconfig", "POWERSTRIP_UI.GetConfig"),
+        ("plugpm_ui_getconfig", "PLUGPM_UI.GetConfig"),
     ],
 )
 async def test_ui_getconfig(
     rpc_device: RpcDevice, method: str, rpc_method: str
 ) -> None:
-    """Test RpcDevice plugs_ui_getconfig and powerstrip_ui_getconfig methods."""
+    """Test RpcDevice plugs_ui, powerstrip_ui and plugpm_ui getconfig methods."""
     rpc_device.call_rpc_multiple.return_value = [UI_CONFIG]
 
     result = await getattr(rpc_device, method)()
@@ -760,12 +761,13 @@ async def test_ui_getconfig(
     [
         ("plugs_ui_setconfig", "PLUGS_UI.SetConfig"),
         ("powerstrip_ui_setconfig", "POWERSTRIP_UI.SetConfig"),
+        ("plugpm_ui_setconfig", "PLUGPM_UI.SetConfig"),
     ],
 )
 async def test_ui_setconfig(
     rpc_device: RpcDevice, method: str, rpc_method: str
 ) -> None:
-    """Test RpcDevice plugs_ui_setconfig and powerstrip_ui_setconfig methods."""
+    """Test RpcDevice plugs_ui, powerstrip_ui and plugpm_ui setconfig methods."""
     rpc_device.call_rpc_multiple.return_value = [{"restart_required": False}]
     config = {
         "leds": {
