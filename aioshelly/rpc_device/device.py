@@ -1144,6 +1144,20 @@ class RpcDevice:
         """Get the power strip UI config with POWERSTRIP_UI.GetConfig."""
         return cast(ShellyUiConfig, await self.call_rpc("POWERSTRIP_UI.GetConfig"))
 
+    async def plugpm_ui_setconfig(self, config: ShellyUiConfig) -> ShellyUiSetConfig:
+        """Set the Plug PM UI (LEDs) config with PLUGPM_UI.SetConfig.
+
+        The device merges the given config, so only changed keys must be passed.
+        """
+        return cast(
+            ShellyUiSetConfig,
+            await self.call_rpc("PLUGPM_UI.SetConfig", {"config": config}),
+        )
+
+    async def plugpm_ui_getconfig(self) -> ShellyUiConfig:
+        """Get the Plug PM UI (LEDs) config with PLUGPM_UI.GetConfig."""
+        return cast(ShellyUiConfig, await self.call_rpc("PLUGPM_UI.GetConfig"))
+
     async def wall_display_ui_setconfig(
         self, config: ShellyWallDisplayUiConfig
     ) -> ShellyUiSetConfig:
