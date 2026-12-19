@@ -131,6 +131,7 @@ MODEL_AZ_HT = "S3SN-1U12A"
 MODEL_AZ_PLUG = "S3PL-10112EU"
 MODEL_BLU_GATEWAY_G3 = "S3GW-1DBT001"
 MODEL_CAMERA = "S1CM-0DXW00"
+MODEL_WINDOW_CAMERA = "S1CM-0DXW10"
 MODEL_DALI_DIMMER_G3 = "S3DM-0A1WW"
 MODEL_DIMMER_10V_G3 = "S3DM-0010WW"
 MODEL_DIMMER_G3 = "S3DM-0A101WWL"
@@ -167,6 +168,12 @@ MODEL_EM_63_G4 = "S4EM-001CXCEU63"
 MODEL_FLOOD_G4 = "S4SN-0071A"
 MODEL_FLOOD_S_G4 = "S4SN-0071Z"
 MODEL_I4_G4 = "S4SN-0A24X"
+MODEL_IR_CONTROLLER_G4 = "S4CC-0D1XX1WW1"
+MODEL_NOLU_BARS_G4 = "S4NL-0A11EUB"
+MODEL_NOLU_FLOOR_G4 = "S4NL-0A12EUF"
+MODEL_NOLU_HEXO_G4 = "S4NL-0A11EUH"
+MODEL_NOLU_MOSAIC_G4 = "S4NL-0A11EUM"
+MODEL_NOLU_TRIGON_G4 = "S4NL-0A11EUT"
 MODEL_PLUG_US_G4 = "S4PL-00116US"
 MODEL_POWER_STRIP_4_G4 = "S4PL-00416EU"
 MODEL_POWER_STRIP_4_G4_V2 = "S4PL-10416EU"
@@ -209,6 +216,9 @@ GEN4_MIN_FIRMWARE_DATE = 20240902
 
 # `arm` and `privacy` in status
 GEN3_CAMERA_MIN_FIRMWARE_DATE = 20260817
+
+# Firmware supporting ircode.uid
+GEN4_IR_CONTROLLER_MIN_FIRMWARE_DATE = 20261127
 
 # Fallback for unknown devices
 MIN_FIRMWARE_DATES = {
@@ -549,6 +559,14 @@ DEVICES = {
         gen=GEN3,
         supported=True,
         model_id=0x5000,
+    ),
+    MODEL_WINDOW_CAMERA: ShellyDevice(
+        model=MODEL_WINDOW_CAMERA,
+        name="Shelly Window Camera",
+        min_fw_date=GEN3_CAMERA_MIN_FIRMWARE_DATE,
+        gen=GEN3,
+        supported=True,
+        model_id=0x5002,
     ),
     MODEL_PLUS_1: ShellyDevice(
         model=MODEL_PLUS_1,
@@ -1402,6 +1420,46 @@ DEVICES = {
         supported=True,
         model_id=0x1826,
     ),
+    MODEL_NOLU_BARS_G4: ShellyDevice(
+        model=MODEL_NOLU_BARS_G4,
+        name="Shelly Nolu Bars Gen4",
+        min_fw_date=GEN4_MIN_FIRMWARE_DATE,
+        gen=GEN4,
+        supported=True,
+        model_id=0x4100,
+    ),
+    MODEL_NOLU_FLOOR_G4: ShellyDevice(
+        model=MODEL_NOLU_FLOOR_G4,
+        name="Shelly Nolu Floor Gen4",
+        min_fw_date=GEN4_MIN_FIRMWARE_DATE,
+        gen=GEN4,
+        supported=True,
+        model_id=0x4104,
+    ),
+    MODEL_NOLU_HEXO_G4: ShellyDevice(
+        model=MODEL_NOLU_HEXO_G4,
+        name="Shelly Nolu Hexo Gen4",
+        min_fw_date=GEN4_MIN_FIRMWARE_DATE,
+        gen=GEN4,
+        supported=True,
+        model_id=0x4103,
+    ),
+    MODEL_NOLU_MOSAIC_G4: ShellyDevice(
+        model=MODEL_NOLU_MOSAIC_G4,
+        name="Shelly Nolu Mosaic Gen4",
+        min_fw_date=GEN4_MIN_FIRMWARE_DATE,
+        gen=GEN4,
+        supported=True,
+        model_id=0x4102,
+    ),
+    MODEL_NOLU_TRIGON_G4: ShellyDevice(
+        model=MODEL_NOLU_TRIGON_G4,
+        name="Shelly Nolu Trigon Gen4",
+        min_fw_date=GEN4_MIN_FIRMWARE_DATE,
+        gen=GEN4,
+        supported=True,
+        model_id=0x4101,
+    ),
     MODEL_PLUG_US_G4: ShellyDevice(
         model=MODEL_PLUG_US_G4,
         name="Shelly Plug US Gen4",
@@ -1442,6 +1500,14 @@ DEVICES = {
         supported=True,
         model_id=0x1821,
     ),
+    MODEL_IR_CONTROLLER_G4: ShellyDevice(
+        model=MODEL_IR_CONTROLLER_G4,
+        name="Shelly IR Controller Gen4",
+        min_fw_date=GEN4_IR_CONTROLLER_MIN_FIRMWARE_DATE,
+        gen=GEN4,
+        supported=True,
+        model_id=0x6002,
+    ),
 }
 
 GEN1_MODELS_SUPPORTING_LIGHT_TRANSITION = {
@@ -1472,7 +1538,7 @@ MODEL_NAMES = {data.model: data.name for data in DEVICES.values()}
 CIT_RETRIES = 3
 
 # Timeout used for Device IO
-DEVICE_IO_TIMEOUT = 10.0
+DEVICE_IO_TIMEOUT = 15.0
 
 # Timeout used for polling
 DEVICE_POLL_TIMEOUT = 45.0

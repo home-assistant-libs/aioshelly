@@ -1,5 +1,6 @@
 """Tests for rpc_device.device module."""
 
+import logging
 import re
 from collections.abc import AsyncGenerator
 from http import HTTPStatus
@@ -31,7 +32,7 @@ from aioshelly.rpc_device.device import (
     RpcUpdateType,
     mergedicts,
 )
-from aioshelly.rpc_device.models import ShellyWallDisplayUiConfig
+from aioshelly.rpc_device.models import ShellyStorageItem, ShellyWallDisplayUiConfig
 from aioshelly.rpc_device.wsrpc import RPCSource, WsRPC, WsServer
 
 from . import load_device_fixture
@@ -46,6 +47,34 @@ VIRT_COMP_CONFIG = {
 }
 VIRT_COMP_ATTRS = {"role": "current_humidity"}
 WEBSOCKET_URL = "ws://10.10.10.10:8123/api/shelly/ws"
+STORAGE_VIDEO_ITEM: ShellyStorageItem = {
+    "media_id": "video-1",
+    "type": "video",
+    "ts": 1789907507.382,
+    "duration": 20,
+    "size": 5287042,
+    "trigger": {
+        "component": "camerazone:200",
+        "event": "motion_detected",
+        "ts": 1789907507,
+    },
+    "url": "/storage/video-1/4db27786/MOV_20260920_123147381.mp4",
+    "thumbnail_url": "/storage/video-1/71cec2ae/IMG_20260920_123147381.jpg",
+}
+STORAGE_IMAGE_ITEM: ShellyStorageItem = {
+    "media_id": "image-1",
+    "type": "image",
+    "ts": 1789907362.923,
+    "size": 812345,
+    "url": "/storage/image-1/1c18d873/IMG_20260920_122922923.jpg",
+}
+
+
+def _storage_page(
+    items: list[ShellyStorageItem], total: int, offset: int = 0, rev: int = 1
+) -> dict[str, Any]:
+    """Build a 'Storage.List' response page."""
+    return {"total": total, "offset": offset, "rev": rev, "items": items}
 
 
 @pytest_asyncio.fixture
@@ -710,12 +739,13 @@ UI_CONFIG = {
     [
         ("plugs_ui_getconfig", "PLUGS_UI.GetConfig"),
         ("powerstrip_ui_getconfig", "POWERSTRIP_UI.GetConfig"),
+        ("plugpm_ui_getconfig", "PLUGPM_UI.GetConfig"),
     ],
 )
 async def test_ui_getconfig(
     rpc_device: RpcDevice, method: str, rpc_method: str
 ) -> None:
-    """Test RpcDevice plugs_ui_getconfig and powerstrip_ui_getconfig methods."""
+    """Test RpcDevice plugs_ui, powerstrip_ui and plugpm_ui getconfig methods."""
     rpc_device.call_rpc_multiple.return_value = [UI_CONFIG]
 
     result = await getattr(rpc_device, method)()
@@ -731,12 +761,13 @@ async def test_ui_getconfig(
     [
         ("plugs_ui_setconfig", "PLUGS_UI.SetConfig"),
         ("powerstrip_ui_setconfig", "POWERSTRIP_UI.SetConfig"),
+        ("plugpm_ui_setconfig", "PLUGPM_UI.SetConfig"),
     ],
 )
 async def test_ui_setconfig(
     rpc_device: RpcDevice, method: str, rpc_method: str
 ) -> None:
-    """Test RpcDevice plugs_ui_setconfig and powerstrip_ui_setconfig methods."""
+    """Test RpcDevice plugs_ui, powerstrip_ui and plugpm_ui setconfig methods."""
     rpc_device.call_rpc_multiple.return_value = [{"restart_required": False}]
     config = {
         "leds": {
@@ -883,6 +914,7 @@ async def test_component_setconfig(
     [
         ("switch:1", "Switch.GetConfig", {"id": 1}),
         ("cover:0", "Cover.GetConfig", {"id": 0}),
+        ("plugpm_ui", "PLUGPM_UI.GetConfig", None),
         ("plugs_ui", "PLUGS_UI.GetConfig", None),
         ("powerstrip_ui", "POWERSTRIP_UI.GetConfig", None),
     ],
@@ -1215,6 +1247,35 @@ async def test_get_all_pages(rpc_device: RpcDevice) -> None:
         "dynamic_only": True,
         "offset": 1,
     }
+
+
+@pytest.mark.asyncio
+async def test_get_all_pages_stops_on_empty_page(rpc_device: RpcDevice) -> None:
+    """Test RpcDevice get_all_pages stops when the device returns an empty page."""
+    rpc_device.call_rpc_multiple.return_value = [{"total": 5, "components": []}]
+
+    result = await rpc_device.get_all_pages(
+        {"total": 5, "components": [{"key": "component1"}]}
+    )
+
+    assert result == {"total": 5, "components": [{"key": "component1"}]}
+    assert rpc_device.call_rpc_multiple.call_count == 1
+
+
+@pytest.mark.asyncio
+async def test_get_all_pages_max_iterations(rpc_device: RpcDevice) -> None:
+    """Test RpcDevice get_all_pages stops after MAX_ITERATIONS pages."""
+    rpc_device.call_rpc_multiple.side_effect = [
+        [{"total": MAX_ITERATIONS + 10, "components": [{"key": f"component{i}"}]}]
+        for i in range(1, MAX_ITERATIONS + 1)
+    ]
+
+    result = await rpc_device.get_all_pages(
+        {"total": MAX_ITERATIONS + 10, "components": [{"key": "component0"}]}
+    )
+
+    assert len(result["components"]) == MAX_ITERATIONS + 1
+    assert rpc_device.call_rpc_multiple.call_count == MAX_ITERATIONS
 
 
 @pytest.mark.asyncio
@@ -2664,6 +2725,126 @@ async def test_media_list_radio_stations(
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
+    ("pages", "expected_offsets", "expected_media_ids", "expected_log"),
+    [
+        # single page with all items
+        (
+            [_storage_page([STORAGE_VIDEO_ITEM, STORAGE_IMAGE_ITEM], 2)],
+            [0],
+            ["video-1", "image-1"],
+            False,
+        ),
+        # empty storage
+        ([_storage_page([], 0)], [0], [], False),
+        # two pages
+        (
+            [
+                _storage_page([STORAGE_VIDEO_ITEM], 2),
+                _storage_page([STORAGE_IMAGE_ITEM], 2, offset=1),
+            ],
+            [0, 1],
+            ["video-1", "image-1"],
+            False,
+        ),
+        # the device stops returning items before `total` is reached
+        (
+            [
+                _storage_page([STORAGE_VIDEO_ITEM], 5),
+                _storage_page([], 5, offset=1),
+            ],
+            [0, 1],
+            ["video-1"],
+            True,
+        ),
+        # the same item is returned on two pages after the storage changed
+        (
+            [
+                _storage_page([STORAGE_VIDEO_ITEM], 2),
+                _storage_page([STORAGE_VIDEO_ITEM], 2, offset=1, rev=2),
+            ],
+            [0, 1],
+            ["video-1"],
+            True,
+        ),
+    ],
+)
+async def test_storage_list(
+    rpc_device: RpcDevice,
+    pages: list[dict[str, Any]],
+    expected_offsets: list[int],
+    expected_media_ids: list[str],
+    expected_log: bool,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Test RpcDevice storage_list() method."""
+    caplog.set_level(logging.DEBUG)
+    rpc_device.call_rpc_multiple.side_effect = [[page] for page in pages]
+
+    result = await rpc_device.storage_list(0)
+
+    assert rpc_device.call_rpc_multiple.call_count == len(expected_offsets)
+    call_args_list = rpc_device.call_rpc_multiple.call_args_list
+    for index, offset in enumerate(expected_offsets):
+        assert call_args_list[index][0][0][0][0] == "Storage.List"
+        assert call_args_list[index][0][0][0][1] == {"id": 0, "offset": offset}
+
+    assert [item["media_id"] for item in result] == expected_media_ids
+    assert ("list may be incomplete" in caplog.text) is expected_log
+
+
+@pytest.mark.asyncio
+async def test_storage_list_contents_changed(
+    rpc_device: RpcDevice,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Test storage_list() does not restart when the storage changes, it only logs."""
+    caplog.set_level(logging.DEBUG)
+    rpc_device.call_rpc_multiple.side_effect = [
+        [_storage_page([STORAGE_VIDEO_ITEM], 2)],
+        # a new recording appeared while paginating
+        [_storage_page([STORAGE_IMAGE_ITEM], 3, offset=1, rev=2)],
+    ]
+
+    result = await rpc_device.storage_list(0)
+
+    assert rpc_device.call_rpc_multiple.call_count == 2
+    call_args_list = rpc_device.call_rpc_multiple.call_args_list
+    assert [args[0][0][0][1]["offset"] for args in call_args_list] == [0, 1]
+
+    assert [item["media_id"] for item in result] == ["video-1", "image-1"]
+    assert "fetched 2 of 3 items (rev 1 -> 2), list may be incomplete" in caplog.text
+
+
+@pytest.mark.asyncio
+async def test_storage_list_iteration_cap(
+    rpc_device: RpcDevice,
+    caplog: pytest.LogCaptureFixture,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Test storage_list() stops after MAX_STORAGE_ITERATIONS calls."""
+    caplog.set_level(logging.DEBUG)
+    monkeypatch.setattr("aioshelly.rpc_device.device.MAX_STORAGE_ITERATIONS", 2)
+    rpc_device.call_rpc_multiple.side_effect = [
+        [
+            _storage_page(
+                [{**STORAGE_VIDEO_ITEM, "media_id": f"video-{n}"}], 10, offset=n
+            )
+        ]
+        for n in range(10)
+    ]
+
+    result = await rpc_device.storage_list(0)
+
+    assert rpc_device.call_rpc_multiple.call_count == 2
+    call_args_list = rpc_device.call_rpc_multiple.call_args_list
+    assert [args[0][0][0][1]["offset"] for args in call_args_list] == [0, 1]
+
+    assert [item["media_id"] for item in result] == ["video-0", "video-1"]
+    assert "fetched 2 of 10 items (rev 1 -> 1), list may be incomplete" in caplog.text
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
     ("addon_type", "methods", "rpc_response", "expected", "call_count"),
     [
         pytest.param(None, [], None, {"type": None}, 1, id="not_installed"),
@@ -2839,6 +3020,32 @@ async def test_ledstrip_set(
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("method", "rpc_method", "params"),
+    [
+        ("light_set", "Light.Set", {"on": True, "brightness": 50}),
+        ("cct_set", "CCT.Set", {"ct": 4000, "transition_duration": 1.5}),
+        ("rgb_set", "RGB.Set", {"rgb": [255, 0, 0], "effect": "rainbow"}),
+        ("rgbw_set", "RGBW.Set", {"rgb": [0, 255, 0], "white": 128}),
+        ("rgbcct_set", "RGBCCT.Set", {"mode": "cct", "ct": 3000, "on": False}),
+    ],
+)
+async def test_light_component_set(
+    rpc_device: RpcDevice,
+    method: str,
+    rpc_method: str,
+    params: dict[str, Any],
+) -> None:
+    """Test RpcDevice light, cct, rgb, rgbw and rgbcct set methods."""
+    await getattr(rpc_device, method)(1, params)
+
+    assert rpc_device.call_rpc_multiple.call_count == 1
+    call_args_list = rpc_device.call_rpc_multiple.call_args_list
+    assert call_args_list[0][0][0][0][0] == rpc_method
+    assert call_args_list[0][0][0][0][1] == {"id": 1, **params}
+
+
+@pytest.mark.asyncio
 async def test_ledstrip_list_effects(
     rpc_device: RpcDevice,
 ) -> None:
@@ -2915,7 +3122,12 @@ async def test_ledstrip_list_effects_max_iterations(
 ) -> None:
     """Test RpcDevice ledstrip_list_effects() stops after MAX_ITERATIONS pages."""
     rpc_device.call_rpc_multiple.side_effect = [
-        [{"effects": [{"key": f"effect{i}", "name": f"Effect {i}"}], "total": 100}]
+        [
+            {
+                "effects": [{"key": f"effect{i}", "name": f"Effect {i}"}],
+                "total": MAX_ITERATIONS + 10,
+            }
+        ]
         for i in range(MAX_ITERATIONS)
     ]
 
@@ -2966,6 +3178,19 @@ async def test_ledstrip_list_palettes(
     assert rpc_device.call_rpc_multiple.call_count == 1
     call_args_list = rpc_device.call_rpc_multiple.call_args_list
     assert call_args_list[0][0][0][0][0] == "LedStrip.ListAllPalettes"
+
+
+@pytest.mark.asyncio
+async def test_ledstrip_next_effect(
+    rpc_device: RpcDevice,
+) -> None:
+    """Test RpcDevice ledstrip_next_effect() method."""
+    await rpc_device.ledstrip_next_effect(0)
+
+    assert rpc_device.call_rpc_multiple.call_count == 1
+    call_args_list = rpc_device.call_rpc_multiple.call_args_list
+    assert call_args_list[0][0][0][0][0] == "LedStrip.NextEffect"
+    assert call_args_list[0][0][0][0][1] == {"id": 0}
 
 
 @pytest.mark.asyncio

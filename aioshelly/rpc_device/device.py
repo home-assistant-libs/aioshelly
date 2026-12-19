@@ -58,6 +58,7 @@ from .models import (
     ShellyRadioStation,
     ShellyScript,
     ShellyScriptCode,
+    ShellyStorageItem,
     ShellySwitchConfig,
     ShellySwitchSetConfig,
     ShellyUiConfig,
@@ -70,7 +71,8 @@ from .models import (
 )
 from .wsrpc import RPCSource, WsRPC, WsServer
 
-MAX_ITERATIONS = 10
+MAX_ITERATIONS = 128
+MAX_STORAGE_ITERATIONS = 20
 
 SCRIPT_SUPPORT_METHODS = {
     "Script.List",
@@ -85,6 +87,7 @@ SCRIPT_SUPPORT_METHODS = {
 # (for example "switch" -> "Switch"). Namespaces with internal capitals
 # (for example "EM1Data") must be added here as well.
 RPC_CONFIG_NAMESPACE_OVERRIDES = {
+    "plugpm_ui": "PLUGPM_UI",
     "plugs_ui": "PLUGS_UI",
     "powerstrip_ui": "POWERSTRIP_UI",
 }
@@ -608,6 +611,30 @@ class RpcDevice:
         result = await self.call_rpc("LedStrip.ListAllPalettes")
         return {palette["key"]: palette["name"] for palette in result["palettes"]}
 
+    async def ledstrip_next_effect(self, id_: int) -> None:
+        """Switch the LED strip component to the next effect."""
+        await self.call_rpc("LedStrip.NextEffect", {"id": id_})
+
+    async def light_set(self, id_: int, params: dict[str, Any]) -> None:
+        """Set parameters for the Light component."""
+        await self.call_rpc("Light.Set", params={"id": id_, **params})
+
+    async def cct_set(self, id_: int, params: dict[str, Any]) -> None:
+        """Set parameters for the CCT component."""
+        await self.call_rpc("CCT.Set", params={"id": id_, **params})
+
+    async def rgb_set(self, id_: int, params: dict[str, Any]) -> None:
+        """Set parameters for the RGB component."""
+        await self.call_rpc("RGB.Set", params={"id": id_, **params})
+
+    async def rgbw_set(self, id_: int, params: dict[str, Any]) -> None:
+        """Set parameters for the RGBW component."""
+        await self.call_rpc("RGBW.Set", params={"id": id_, **params})
+
+    async def rgbcct_set(self, id_: int, params: dict[str, Any]) -> None:
+        """Set parameters for the RGBCCT component."""
+        await self.call_rpc("RGBCCT.Set", params={"id": id_, **params})
+
     async def number_set(self, id_: int, value: float) -> None:
         """Set the value for the number component."""
         params = {
@@ -770,6 +797,49 @@ class RpcDevice:
         stations: list[ShellyRadioStation] = result["list"]
         return stations
 
+    async def storage_list(self, storage_id: int) -> list[ShellyStorageItem]:
+        """Get media items from the storage component."""
+        # Items can shift between pages when the camera records or deletes a clip,
+        # so the same item may come back twice; keep the first occurrence.
+        items: dict[str, ShellyStorageItem] = {}
+        first_page = await self.call_rpc(
+            "Storage.List", {"id": storage_id, "offset": 0}
+        )
+        page = first_page
+        # Offset and stop condition use the raw count: the device counts its own
+        # positions, duplicates included.
+        received = len(page["items"])
+        items.update((item["media_id"], item) for item in page["items"])
+
+        # Each page is fetched once; an empty page means the device returned fewer
+        # items than promised.
+        # The cap bounds the RPC calls on cards holding thousands of clips.
+        calls = 1
+        while (
+            page["items"]
+            and received < first_page["total"]
+            and calls < MAX_STORAGE_ITERATIONS
+        ):
+            page = await self.call_rpc(
+                "Storage.List", {"id": storage_id, "offset": received}
+            )
+            calls += 1
+            received += len(page["items"])
+            items.update((item["media_id"], item) for item in page["items"])
+
+        if page["rev"] != first_page["rev"] or len(items) != page["total"]:
+            _LOGGER.debug(
+                "Storage %s: fetched %s of %s items (rev %s -> %s), "
+                "list may be incomplete",
+                storage_id,
+                len(items),
+                page["total"],
+                first_page["rev"],
+                page["rev"],
+            )
+
+        return list(items.values())
+
     async def camera_get_image(self, camera_id: int) -> bytes:
         """Return a still image from the camera's HTTP snapshot endpoint."""
         if TYPE_CHECKING:
@@ -909,6 +979,8 @@ class RpcDevice:
             next_page = await self.call_rpc(
                 "Shelly.GetComponents", {"dynamic_only": True, "offset": offset}
             )
+            if not next_page["components"]:
+                break
             first_page["components"].extend(next_page["components"])
         return first_page
 
@@ -1072,6 +1144,20 @@ class RpcDevice:
     async def powerstrip_ui_getconfig(self) -> ShellyUiConfig:
         """Get the power strip UI config with POWERSTRIP_UI.GetConfig."""
         return cast(ShellyUiConfig, await self.call_rpc("POWERSTRIP_UI.GetConfig"))
+
+    async def plugpm_ui_setconfig(self, config: ShellyUiConfig) -> ShellyUiSetConfig:
+        """Set the Plug PM UI (LEDs) config with PLUGPM_UI.SetConfig.
+
+        The device merges the given config, so only changed keys must be passed.
+        """
+        return cast(
+            ShellyUiSetConfig,
+            await self.call_rpc("PLUGPM_UI.SetConfig", {"config": config}),
+        )
+
+    async def plugpm_ui_getconfig(self) -> ShellyUiConfig:
+        """Get the Plug PM UI (LEDs) config with PLUGPM_UI.GetConfig."""
+        return cast(ShellyUiConfig, await self.call_rpc("PLUGPM_UI.GetConfig"))
 
     async def wall_display_ui_setconfig(
         self, config: ShellyWallDisplayUiConfig

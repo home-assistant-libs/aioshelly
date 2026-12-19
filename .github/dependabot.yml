@@ -22,6 +22,8 @@ updates:
     schedule:
       interval: "weekly"
     open-pull-requests-limit: 10
+    # core-patch-release checks bumped dependencies against the latest Core release
+    labels: ["dependencies", "python:uv", "core-patch-release"]
 
   - package-ecosystem: "pre-commit"
     directory: "/"

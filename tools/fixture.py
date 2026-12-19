@@ -13,7 +13,7 @@ from pathlib import Path
 from types import FrameType
 from typing import Any
 
-import orjson
+import meteorjson
 from aiohttp import ClientSession
 from common import (
     close_connections,
@@ -78,9 +78,9 @@ def save_endpoints(device: BlockDevice | RpcDevice) -> None:
 
     with Path.open(fixture_path, "wb") as file:
         file.write(
-            orjson.dumps(
+            meteorjson.dumps(
                 data_normalized,
-                option=orjson.OPT_INDENT_2 | orjson.OPT_SORT_KEYS,
+                option=meteorjson.OPT_INDENT_2 | meteorjson.OPT_SORT_KEYS,
             )
         )
         file.write(b"\n")

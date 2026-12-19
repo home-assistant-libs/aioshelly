@@ -10,7 +10,7 @@ import pytest_asyncio
 from aiohttp.client import ClientSession
 from aiohttp.client_ws import ClientWebSocketResponse
 from aiohttp.http_websocket import WSMessage, WSMsgType
-from orjson import dumps
+from meteorjson import dumps
 
 from aioshelly.common import ConnectionOptions
 from aioshelly.rpc_device.device import RpcDevice, WsServer

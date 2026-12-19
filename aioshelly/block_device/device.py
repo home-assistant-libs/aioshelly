@@ -365,6 +365,8 @@ class BlockDevice:
                 raise_for_status=True,
                 timeout=HTTP_CALL_TIMEOUT_CLIENT_TIMEOUT,
             )
+            # Gen1 devices under load can close the connection mid-body
+            resp_json = await resp.json(loads=json_loads)
         except ClientResponseError as err:
             if err.status == HTTPStatus.UNAUTHORIZED:
                 self._last_error = InvalidAuthError(err)
@@ -395,7 +397,6 @@ class BlockDevice:
             )
             raise self._last_error from err
 
-        resp_json = await resp.json(loads=json_loads)
         _LOGGER.debug("aiohttp response: %s", resp_json)
         return cast(dict, resp_json)
 

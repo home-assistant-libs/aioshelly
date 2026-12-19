@@ -12,7 +12,7 @@ Asynchronous library to control Shelly devices
 - Python >= 3.12
 - bluetooth-data-tools
 - aiohttp
-- orjson
+- meteorjson
 
 ## Install
 

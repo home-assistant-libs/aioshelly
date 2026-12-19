@@ -30,6 +30,7 @@ from aioshelly.exceptions import (
 from aioshelly.json import json_bytes, json_dumps
 from aioshelly.rpc_device.wsrpc import (
     HA2,
+    MAX_ABANDONED_CALLS,
     AuthData,
     RPCCall,
     RPCSource,
@@ -102,11 +103,14 @@ def test_receive_json_or_raise_close_types_raise_connection_closed(
         _receive_json_or_raise(msg)
 
 
-def test_receive_json_or_raise_error_type_raises_invalid_message() -> None:
-    """Test error message type raises InvalidMessage."""
-    msg = WSMessage(WSMsgType.ERROR, None, None)
+def test_receive_json_or_raise_error_type_raises_connection_closed() -> None:
+    """Test error message type raises ConnectionClosed with the underlying error."""
+    msg = WSMessage(WSMsgType.ERROR, ConnectionResetError("reset by peer"), None)
 
-    with pytest.raises(InvalidMessage, match="Received message error"):
+    with pytest.raises(
+        ConnectionClosed,
+        match=r"Connection error: ConnectionResetError\('reset by peer'\)",
+    ):
         _receive_json_or_raise(msg)
 
 
@@ -359,6 +363,62 @@ async def test_rpc_call_non401_error_raises_rpc_call_error(
         await ws_rpc.calls_with_mocked_responses(
             [("Shelly.GetConfig", None)], [bad_response]
         )
+
+
+def make_429_response() -> dict[str, Any]:
+    """Build a 429 Too Many Requests error response."""
+    return {
+        "src": "shellyplus2pm-aabbccddeeff",
+        "error": {"code": 429, "message": "Too many requests"},
+    }
+
+
+@pytest.mark.asyncio
+async def test_rpc_call_429_retries_and_succeeds(ws_rpc: WsRPCMocker) -> None:
+    """Test 429 response triggers a single retry that succeeds."""
+    ws_rpc.set_auth_data("auth_domain", "username", "password")
+
+    results = await ws_rpc.calls_with_mocked_responses(
+        [("Switch.Set", {"id": 0, "on": True})],
+        [make_429_response(), make_success_response({"was_on": False})],
+    )
+
+    assert results[0] == {"was_on": False}
+
+
+@pytest.mark.asyncio
+async def test_rpc_call_429_then_stale_401_succeeds(ws_rpc: WsRPCMocker) -> None:
+    """Test 429 followed by stale 401 retries and succeeds (firmware 2.0.0)."""
+    ws_rpc.set_auth_data("auth_domain", "username", "password")
+
+    results = await ws_rpc.calls_with_mocked_responses(
+        [("Switch.Set", {"id": 0, "on": True})],
+        [
+            make_429_response(),
+            make_401_response("new_nonce", stale=True, nc=1),
+            make_success_response({"was_on": False}),
+        ],
+    )
+
+    assert results[0] == {"was_on": False}
+    assert ws_rpc._session.auth_data is not None
+    assert ws_rpc._session.auth_data.nonce == "new_nonce"
+
+
+@pytest.mark.asyncio
+async def test_rpc_call_double_429_raises_rpc_call_error(
+    ws_rpc: WsRPCMocker,
+) -> None:
+    """Test two consecutive 429 responses raise RpcCallError."""
+    ws_rpc.set_auth_data("auth_domain", "username", "password")
+
+    with pytest.raises(RpcCallError) as exc_info:
+        await ws_rpc.calls_with_mocked_responses(
+            [("Switch.Set", {"id": 0, "on": True})],
+            [make_429_response(), make_429_response()],
+        )
+
+    assert exc_info.value.code == 429
 
 
 @pytest.mark.asyncio
@@ -811,10 +871,133 @@ async def test_handle_frame_unknown_response_id_logs_warning(
             {"id": 999, "src": "shellyplus2pm-aabbccddeeff", "result": {}},
         )
 
+    assert "Response from (127.0.0.1:80) for an unknown request id: 999" in caplog.text
+    assert "shellyplus2pm-aabbccddeeff" not in caplog.text
+
+
+LATE_RESPONSE_PATHS = pytest.mark.parametrize(
+    ("auth_data", "multi"),
+    [
+        pytest.param(None, False, id="call_without_auth"),
+        pytest.param(AUTH_DATA, False, id="call_with_auth"),
+        pytest.param(None, True, id="calls_without_auth"),
+        pytest.param(AUTH_DATA, True, id="calls_with_auth"),
+    ],
+)
+
+
+async def _rpc(ws_rpc: WsRPCMocker, multi: bool, timeout: float = 10) -> None:
+    """Make a single call or multiple calls."""
+    if multi:
+        await ws_rpc.calls(
+            [("Switch.Set", {"id": 0, "on": True}), ("Switch.GetStatus", {"id": 0})],
+            timeout,
+        )
+    else:
+        await ws_rpc.call("Switch.Set", {"id": 0, "on": True}, timeout)
+
+
+def _send_late_response(ws_rpc: WsRPCMocker) -> int:
+    """Send a response for the first abandoned call and return its id."""
+    call_id = next(iter(ws_rpc._abandoned_calls))
+    ws_rpc.handle_frame(
+        RPCSource.CLIENT,
+        {"id": call_id, "src": "shellyplus2pm-aabbccddeeff", "result": None},
+    )
+    assert call_id not in ws_rpc._abandoned_calls
+    return call_id
+
+
+@pytest.mark.asyncio
+@LATE_RESPONSE_PATHS
+async def test_late_response_after_timeout_logs_warning(
+    ws_rpc: WsRPCMocker,
+    caplog: pytest.LogCaptureFixture,
+    auth_data: AuthData | None,
+    multi: bool,
+) -> None:
+    """Test a response arriving after the call timed out is logged as a warning."""
+    ws_rpc._session.auth_data = auth_data
+    with (
+        patch.object(ws_rpc, "_send_next_response", new=AsyncMock(return_value=None)),
+        pytest.raises(DeviceConnectionTimeoutError),
+    ):
+        await _rpc(ws_rpc, multi, timeout=0.01)
+
+    assert ws_rpc._calls == {}
+
+    with caplog.at_level(logging.DEBUG, logger=LOGGER_NAME):
+        call_id = _send_late_response(ws_rpc)
+
+    assert [r.levelno for r in caplog.records] == [logging.WARNING]
     assert (
-        "Response from (127.0.0.1:80) for an unknown request id: 999: None"
+        f"Late response from (127.0.0.1:80) for Switch.Set (id {call_id}) received"
         in caplog.text
     )
+    assert "after sending, the call timed out after 0.01s" in caplog.text
+    assert "shellyplus2pm-aabbccddeeff" not in caplog.text
+    assert "unknown request id" not in caplog.text
+
+
+@pytest.mark.asyncio
+@LATE_RESPONSE_PATHS
+async def test_late_response_after_cancel_logs_debug(
+    ws_rpc: WsRPCMocker,
+    caplog: pytest.LogCaptureFixture,
+    auth_data: AuthData | None,
+    multi: bool,
+) -> None:
+    """Test a response arriving after the caller cancelled is logged at debug."""
+    ws_rpc._session.auth_data = auth_data
+    send_next_response, pending = _mock_send_until_pending(ws_rpc, 1)
+    with patch.object(ws_rpc, "_send_next_response", new=send_next_response):
+        task = asyncio.create_task(_rpc(ws_rpc, multi))
+        await pending.wait()
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+
+    assert ws_rpc._calls == {}
+
+    with caplog.at_level(logging.DEBUG, logger=LOGGER_NAME):
+        call_id = _send_late_response(ws_rpc)
+
+    assert [r.levelno for r in caplog.records] == [logging.DEBUG]
+    assert (
+        f"Late response from (127.0.0.1:80) for Switch.Set (id {call_id}) received"
+        in caplog.text
+    )
+    assert "after sending, the call was cancelled by the caller" in caplog.text
+    assert "unknown request id" not in caplog.text
+
+
+@pytest.mark.asyncio
+async def test_completed_call_is_not_remembered_as_abandoned(
+    ws_rpc: WsRPCMocker,
+) -> None:
+    """Test a call that got its response is not kept as abandoned."""
+    await ws_rpc.calls_with_mocked_responses(
+        [("Shelly.GetConfig", None)], [make_success_response({})]
+    )
+
+    assert ws_rpc._abandoned_calls == {}
+
+
+@pytest.mark.asyncio
+async def test_abandoned_calls_are_bounded(ws_rpc: WsRPCMocker) -> None:
+    """Test only the most recent abandoned calls are remembered."""
+    calls = []
+    for call_id in range(1, MAX_ABANDONED_CALLS + 2):
+        call = _make_rpc_call()
+        call.call_id = call_id
+        ws_rpc._calls[call_id] = call
+        calls.append(call)
+
+    ws_rpc._abandon_calls(calls)
+
+    assert len(ws_rpc._abandoned_calls) == MAX_ABANDONED_CALLS
+    assert 1 not in ws_rpc._abandoned_calls
+    assert MAX_ABANDONED_CALLS + 1 in ws_rpc._abandoned_calls
 
 
 @pytest.mark.asyncio
@@ -916,6 +1099,34 @@ async def test_rx_msgs_closed_fails_only_pending_calls(
 
     assert ws_rpc._calls == {}
     assert resolved.resolve.result() == {"id": 1, "result": {}}
+    with pytest.raises(DeviceConnectionError):
+        pending.resolve.result()
+
+
+@pytest.mark.asyncio
+async def test_rx_msgs_error_message_disconnects_without_error_log(
+    ws_rpc: WsRPCMocker,
+    rpc_websocket_responses: ResponseMocker,
+    notify_history: NotifyHistory,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Test an ERROR message is handled as a closed connection, logged at debug."""
+    loop = asyncio.get_running_loop()
+    session = SessionData("aios-1", None, None)
+    pending = RPCCall(1, "Shelly.GetConfig", None, session, loop.create_future())
+    ws_rpc._calls = {pending.call_id: pending}
+
+    with caplog.at_level(logging.DEBUG, logger=LOGGER_NAME):
+        await rpc_websocket_responses.mock_ws_message(
+            WSMessage(WSMsgType.ERROR, ConnectionResetError("reset by peer"), None)
+        )
+        await ws_rpc._rx_task
+
+    assert not [r for r in caplog.records if r.levelno >= logging.WARNING]
+    assert "Connection issue with device 127.0.0.1:80" in caplog.text
+    assert notify_history.history[-1] == (RPCSource.CLIENT, NOTIFY_WS_CLOSED, None)
+    assert not ws_rpc.connected
+    assert ws_rpc._calls == {}
     with pytest.raises(DeviceConnectionError):
         pending.resolve.result()
 
@@ -1124,9 +1335,18 @@ async def test_ws_server_websocket_handler_dispatches_frames(
     assert "Websocket server connection from 127.0.0.1 closed" in caplog.text
 
 
+@pytest.mark.parametrize(
+    "msg",
+    [
+        WSMessage(WSMsgType.CLOSE, None, None),
+        WSMessage(WSMsgType.ERROR, ConnectionResetError("reset by peer"), None),
+    ],
+)
 @pytest.mark.asyncio
-async def test_ws_server_websocket_handler_closes_on_close_frame() -> None:
-    """Test a close frame surfaced by the websocket response closes it."""
+async def test_ws_server_websocket_handler_closes_on_close_frame(
+    msg: WSMessage,
+) -> None:
+    """Test a close or error frame surfaced by the websocket response closes it."""
     ws_server = WsServer()
     request = MagicMock(remote="127.0.0.1")
 
@@ -1134,7 +1354,7 @@ async def test_ws_server_websocket_handler_closes_on_close_frame() -> None:
         ws_res = ws_res_cls.return_value
         ws_res.prepare = AsyncMock()
         ws_res.close = AsyncMock()
-        ws_res.__aiter__.return_value = [WSMessage(WSMsgType.CLOSE, None, None)]
+        ws_res.__aiter__.return_value = [msg]
 
         result = await ws_server.websocket_handler(request)
 

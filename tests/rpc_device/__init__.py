@@ -4,7 +4,7 @@ import asyncio
 import pathlib
 from typing import Any
 
-from orjson import loads
+from meteorjson import loads
 
 
 def get_device_fixture_path(device: str, filename: str) -> pathlib.Path:
