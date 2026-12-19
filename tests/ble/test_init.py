@@ -21,6 +21,7 @@ from aioshelly.ble import (
 )
 from aioshelly.ble.const import (
     BLE_CODE,
+    BLE_MAX_ALLOWED_ADDRESSES,
     BLE_SCRIPT_NAME,
     VAR_ACTIVE,
     VAR_ALLOWED_ADDRESSES,
@@ -355,7 +356,8 @@ async def test_async_start_scanner_with_filter(mock_rpc_device: AsyncMock) -> No
         allowed_addresses='{"aa:bb:cc:dd:ee:ff":true,"cc:dd:ee:ff:00:11":true}',
         min_rssi="-85",
     )
-    assert "%" not in expected
+    assert VAR_ALLOWED_ADDRESSES not in expected
+    assert VAR_MIN_RSSI not in expected
     assert mock_rpc_device.script_putcode.call_args_list == [call(3, expected)]
     assert mock_rpc_device.script_start.call_args_list == [call(3)]
 
@@ -370,5 +372,55 @@ async def test_async_start_scanner_invalid_address(mock_rpc_device: AsyncMock) -
             event_type="ble.scan_result",
             data_version=2,
             allowed_addresses=["not-an-address"],
+        )
+    mock_rpc_device.script_list.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_async_start_scanner_empty_allowlist(mock_rpc_device: AsyncMock) -> None:
+    """Test an empty allowlist renders the same script as no filter."""
+    mock_rpc_device.script_list.return_value = [{"name": BLE_SCRIPT_NAME, "id": 3}]
+    mock_rpc_device.script_getcode.return_value = {"data": "old"}
+
+    for allowed_addresses in (None, []):
+        await async_start_scanner(
+            mock_rpc_device,
+            active=False,
+            event_type="ble.scan_result",
+            data_version=2,
+            allowed_addresses=allowed_addresses,
+        )
+
+    expected = _build_ble_script_code(False, "ble.scan_result", 2)
+    assert mock_rpc_device.script_putcode.call_args_list == [
+        call(3, expected),
+        call(3, expected),
+    ]
+
+
+@pytest.mark.asyncio
+async def test_async_start_scanner_max_allowlist(mock_rpc_device: AsyncMock) -> None:
+    """Test the allowlist size limit, counted after removing duplicates."""
+    mock_rpc_device.script_list.return_value = [{"name": BLE_SCRIPT_NAME, "id": 3}]
+    mock_rpc_device.script_getcode.return_value = {"data": "old"}
+    addresses = [f"aa:bb:cc:dd:ee:{i:02x}" for i in range(BLE_MAX_ALLOWED_ADDRESSES)]
+
+    await async_start_scanner(
+        mock_rpc_device,
+        active=False,
+        event_type="ble.scan_result",
+        data_version=2,
+        allowed_addresses=[*addresses, addresses[0].upper()],
+    )
+    assert mock_rpc_device.script_putcode.call_count == 1
+
+    mock_rpc_device.reset_mock()
+    with pytest.raises(ValueError, match="Too many Bluetooth addresses"):
+        await async_start_scanner(
+            mock_rpc_device,
+            active=False,
+            event_type="ble.scan_result",
+            data_version=2,
+            allowed_addresses=[*addresses, "aa:bb:cc:dd:ef:00"],
         )
     mock_rpc_device.script_list.assert_not_called()

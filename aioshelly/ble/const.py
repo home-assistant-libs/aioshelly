@@ -8,6 +8,10 @@ BLE_SCRIPT_NAME = "aioshelly_ble_integration"
 
 BLE_SCAN_RESULT_VERSION = 2
 
+# The allowlist is embedded in the script source, and scripts on the device
+# have a small memory budget.
+BLE_MAX_ALLOWED_ADDRESSES = 32
+
 VAR_EVENT_TYPE = "%event_type%"
 VAR_ACTIVE = "%active%"
 VAR_VERSION = "%version%"
@@ -22,7 +26,6 @@ const queueServeTimer = 100; // in ms, timer for events emitting
 const burstSendCount =  5; // number if events, emitted on timer event
 const maxQueue =  32; // if the queue exceeds the limit, all new events are ignored until it empties
 const packetsInSingleEvent = 16; // max number of packets in single event
-
 
 // Optional advertisement filter. Dropping advertisements on the device
 // keeps them off the network link, which matters on metered or slow

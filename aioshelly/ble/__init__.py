@@ -16,6 +16,7 @@ from ..rpc_device import RpcDevice
 from .backend.scanner import ShellyBLEScanner
 from .const import (
     BLE_CODE,
+    BLE_MAX_ALLOWED_ADDRESSES,
     BLE_SCRIPT_NAME,
     VAR_ACTIVE,
     VAR_ALLOWED_ADDRESSES,
@@ -40,6 +41,13 @@ def _format_allowed_addresses(allowed_addresses: Iterable[str] | None) -> str:
     if allowed_addresses is None:
         return "null"
     addresses = sorted({address.strip().lower() for address in allowed_addresses})
+    if not addresses:
+        return "null"
+    if len(addresses) > BLE_MAX_ALLOWED_ADDRESSES:
+        raise ValueError(
+            f"Too many Bluetooth addresses: {len(addresses)}, "
+            f"maximum is {BLE_MAX_ALLOWED_ADDRESSES}"
+        )
     for address in addresses:
         if not _ADDRESS_RE.match(address):
             raise ValueError(f"Invalid Bluetooth address: {address}")
