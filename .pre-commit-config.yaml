@@ -4,13 +4,29 @@ repos:
     hooks:
       - id: pyupgrade
         args: ["--py312-plus"]
-  - repo: https://github.com/astral-sh/ruff-pre-commit
-    rev: v0.17.7
+  # ruff and ty run from the project environment (uv sync), so their
+  # versions come only from pyproject.toml / uv.lock
+  - repo: local
     hooks:
       - id: ruff
-        args:
-          - --fix
+        name: ruff
+        entry: ruff check --force-exclude --fix
+        language: system
+        types_or: [python, pyi]
+        require_serial: true
       - id: ruff-format
+        name: ruff-format
+        entry: ruff format --force-exclude
+        language: system
+        types_or: [python, pyi]
+        require_serial: true
+      - id: ty
+        name: ty
+        entry: ty check
+        language: system
+        types_or: [python, pyi]
+        pass_filenames: false
+        require_serial: true
   - repo: https://github.com/codespell-project/codespell
     rev: v2.4.3
     hooks:
@@ -51,7 +67,3 @@ repos:
     hooks:
       - id: prettier
         stages: [manual]
-  - repo: https://github.com/astral-sh/ty-pre-commit
-    rev: v1.4.0
-    hooks:
-      - id: ty
