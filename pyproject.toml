@@ -35,7 +35,7 @@ dependencies = [
 lint = [
   "prek==0.6.1",
   "pydocstyle==6.3.0",
-  "ruff==0.17.7",
+  "ruff==0.17.8",
   "types-requests",
   "ty==1.4.0",
 ]
