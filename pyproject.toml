@@ -37,7 +37,7 @@ lint = [
   "pydocstyle==6.3.0",
   "ruff==0.17.8",
   "types-requests",
-  "ty==1.4.0",
+  "ty==1.5.0",
 ]
 dev = [
   "pytest-asyncio==1.5.0",
