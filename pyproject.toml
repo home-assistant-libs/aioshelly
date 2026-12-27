@@ -33,7 +33,7 @@ dependencies = [
 
 [dependency-groups]
 lint = [
-  "prek==0.6.1",
+  "prek==0.6.2",
   "pydocstyle==6.3.0",
   "ruff==0.17.8",
   "types-requests",
